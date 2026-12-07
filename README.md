@@ -64,6 +64,10 @@ npm run dev
 | **Forge** & **NeoForge** | Official `--installServer` |
 | **Spigot** | Official `BuildTools.jar` |
 
+**New Software**
+| **Node Js** & **Discord Bot NodeJs** | Node js 22, 24, 25, 18 |
+| **Python** & **Discord Bot Python** | Python Latest |
+
 **Java Version Mapping**
 
 | Minecraft Version | Java Runtime |
