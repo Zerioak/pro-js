@@ -5,6 +5,12 @@ import { config } from '../config/index';
 import { db } from '../database/connection';
 import { ensureJavaRuntime } from '../minecraft/java';
 import { installMinecraftServer, SupportedSoftware, writeEulaFile, writeServerProperties } from '../minecraft/software';
+import {
+    installGenericSoftware,
+    isGenericSoftware,
+    isMinecraftSoftware,
+    buildGenericStartCommand,
+} from '../minecraft/genericSoftware';
 import { logger } from '../utils/logger';
 import { buildSafeServerJavaArgs } from '../utils/startup';
 
@@ -346,29 +352,50 @@ class ServerProcessManager {
         this.emit(server.uuid, 'install started', '');
 
         try {
-            const software = (server.software_type || 'paper') as SupportedSoftware;
-            const mcVersion = envMap.MINECRAFT_VERSION || 'latest';
-            const jarFile = envMap.SERVER_JARFILE || 'server.jar';
+            const softwareType = String(server.software_type || 'paper').toLowerCase();
 
-            const { installedMcVersion } = await installMinecraftServer({
-                serverDir,
-                software,
-                mcVersion,
-                jarFile,
-                buildNumber: envMap.BUILD_NUMBER,
-                loaderVersion: envMap.LOADER_VERSION,
-                forgeVersion: envMap.FORGE_VERSION,
-                neoforgeVersion: envMap.NEOFORGE_VERSION,
-                serverPort: server.primary_port || 25565,
-                serverName: server.name,
-                acceptEula: true,
-                onLog: (line) => this.appendLog(server.uuid, managed, line, 'install output'),
-            });
+            if (isMinecraftSoftware(softwareType)) {
+                const software = softwareType as SupportedSoftware;
+                const mcVersion = envMap.MINECRAFT_VERSION || 'latest';
+                const jarFile = envMap.SERVER_JARFILE || 'server.jar';
 
-            try {
-                fs.writeFileSync(path.join(serverDir, '.mc-version'), installedMcVersion + '\n');
-            } catch {
-                // ignore
+                const { installedMcVersion } = await installMinecraftServer({
+                    serverDir,
+                    software,
+                    mcVersion,
+                    jarFile,
+                    buildNumber: envMap.BUILD_NUMBER,
+                    loaderVersion: envMap.LOADER_VERSION,
+                    forgeVersion: envMap.FORGE_VERSION,
+                    neoforgeVersion: envMap.NEOFORGE_VERSION,
+                    serverPort: server.primary_port || 25565,
+                    serverName: server.name,
+                    acceptEula: true,
+                    onLog: (line) => this.appendLog(server.uuid, managed, line, 'install output'),
+                });
+
+                try {
+                    fs.writeFileSync(path.join(serverDir, '.mc-version'), installedMcVersion + '\n');
+                } catch {
+                    // ignore
+                }
+            } else if (isGenericSoftware(softwareType)) {
+                await installGenericSoftware({
+                    software: softwareType,
+                    serverDir,
+                    envMap: {
+                        ...envMap,
+                        SERVER_PORT: String(server.primary_port || 25565),
+                    },
+                    onLog: (line) => this.appendLog(server.uuid, managed, line, 'install output'),
+                });
+            } else {
+                this.appendLog(
+                    server.uuid,
+                    managed,
+                    `Unknown software_type "${softwareType}" – skipping auto-install. Upload files manually.`,
+                    'daemon message'
+                );
             }
 
             await db.execute('UPDATE servers SET status = NULL, installed_at = CURRENT_TIMESTAMP WHERE id = ?', [
@@ -444,6 +471,116 @@ class ServerProcessManager {
         }
 
         const serverDir = this.getServerDir(server.uuid);
+        const softwareType = String(server.software_type || 'paper').toLowerCase();
+
+        // Non-Java generic runtimes (Node / Python / PocketMine)
+        const genericCmd = buildGenericStartCommand(softwareType, envMap, serverDir);
+        if (genericCmd) {
+            const mainCandidate =
+                envMap.MAIN_FILE ||
+                envMap.SERVER_PHAR ||
+                (softwareType === 'pocketmine' ? 'PocketMine-MP.phar' : '');
+            if (mainCandidate && !fs.existsSync(path.join(serverDir, mainCandidate))) {
+                this.appendLog(
+                    server.uuid,
+                    managed,
+                    `Main file missing — running ${softwareType} installer...`,
+                    'daemon message'
+                );
+                await this.installServer(serverId);
+            }
+
+            managed.state = 'starting';
+            managed.stopRequested = false;
+            managed.startedAt = Date.now();
+            this.emit(server.uuid, 'status', 'starting');
+            this.appendLog(
+                server.uuid,
+                managed,
+                `Starting ${softwareType} with: ${genericCmd.command} ${genericCmd.args.join(' ')}`,
+                'daemon message'
+            );
+
+            const child = spawn(genericCmd.command, genericCmd.args, {
+                cwd: serverDir,
+                stdio: ['pipe', 'pipe', 'pipe'],
+                env: {
+                    ...process.env,
+                    ...envMap,
+                    PATH: process.env.PATH || '/usr/local/bin:/usr/bin:/bin',
+                    HOME: serverDir,
+                    SERVER_PORT: String(server.primary_port || 25565),
+                    SERVER_IP: server.primary_ip || '0.0.0.0',
+                    BOT_TOKEN: envMap.BOT_TOKEN || '',
+                    TERM: 'dumb',
+                    LANG: process.env.LANG || 'C.UTF-8',
+                    LC_ALL: process.env.LC_ALL || 'C.UTF-8',
+                },
+            });
+
+            managed.process = child;
+
+            let doneToken = 'done';
+            try {
+                const parsedStartup = JSON.parse(server.config_startup || '{}');
+                if (parsedStartup.done) doneToken = parsedStartup.done;
+            } catch {
+                // default
+            }
+
+            let stdoutCarry = '';
+            let stderrCarry = '';
+            const processLine = (line: string) => {
+                if (!line) return;
+                this.appendLog(server.uuid, managed, line, 'console output');
+                if (managed.state === 'starting' && line.includes(doneToken)) {
+                    this.markServerRunning(server.uuid, managed);
+                }
+            };
+            const createChunkHandler = (isStderr: boolean) => (chunk: Buffer) => {
+                const textChunk = (isStderr ? stderrCarry : stdoutCarry) + chunk.toString('utf8');
+                const parts = textChunk.split(/\r?\n/);
+                const carry = parts.pop() || '';
+                if (isStderr) stderrCarry = carry;
+                else stdoutCarry = carry;
+                for (const line of parts) processLine(line);
+            };
+            child.stdout?.on('data', createChunkHandler(false));
+            child.stderr?.on('data', createChunkHandler(true));
+
+            setTimeout(() => {
+                if (managed.process === child && managed.state === 'starting') {
+                    this.markServerRunning(server.uuid, managed);
+                }
+            }, 4000);
+
+            child.on('error', (err) => {
+                this.appendLog(server.uuid, managed, `Process error: ${err.message}`, 'daemon error');
+                void this.flushLogFile(managed);
+                managed.process = null;
+                managed.state = 'offline';
+                managed.startedAt = null;
+                this.emit(server.uuid, 'status', 'offline');
+            });
+
+            child.on('exit', (code, signal) => {
+                this.appendLog(
+                    server.uuid,
+                    managed,
+                    `Process exited (code=${code}, signal=${signal})`,
+                    'daemon message'
+                );
+                void this.flushLogFile(managed);
+                managed.process = null;
+                managed.state = 'offline';
+                managed.startedAt = null;
+                this.emit(server.uuid, 'status', 'offline');
+            });
+
+            return; // do not fall through to Java path
+        }
+
+        // Java path (Minecraft + Lavalink)
         let mcVersion = envMap.MINECRAFT_VERSION || 'latest';
         if (mcVersion === 'latest' && fs.existsSync(path.join(serverDir, '.mc-version'))) {
             const detected = fs.readFileSync(path.join(serverDir, '.mc-version'), 'utf8').trim();
@@ -467,10 +604,12 @@ class ServerProcessManager {
             throw new Error(errMsg);
         }
 
-        // Ensure server.properties & eula.txt match allocation & EULA
-        writeServerProperties(serverDir, server.primary_port || 25565, server.name);
-        if (!fs.existsSync(path.join(serverDir, 'eula.txt'))) {
-            writeEulaFile(serverDir, true);
+        // Ensure server.properties & eula.txt only for Minecraft
+        if (isMinecraftSoftware(softwareType)) {
+            writeServerProperties(serverDir, server.primary_port || 25565, server.name);
+            if (!fs.existsSync(path.join(serverDir, 'eula.txt'))) {
+                writeEulaFile(serverDir, true);
+            }
         }
 
         // Auto-install server software if JAR does not exist yet
