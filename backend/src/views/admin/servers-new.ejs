@@ -1,0 +1,368 @@
+<%- include('partials/header', { title: 'New Server', activeNav: 'servers', contentHeader: '<h1>Create Server<small>Add a new server to the panel.</small></h1><ol class="breadcrumb"><li><a href="/admin">Admin</a></li><li><a href="/admin/servers">Servers</a></li><li class="active">Create Server</li></ol>' }) %>
+
+<form action="/admin/servers/new" method="POST">
+    <div class="row">
+        <div class="col-xs-12">
+            <div class="box box-primary">
+                <div class="box-header with-border"><h3 class="box-title">Core Details</h3></div>
+                <div class="box-body row">
+                    <div class="col-md-6">
+                        <div class="form-group">
+                            <label for="pName">Server Name</label>
+                            <input type="text" class="form-control" id="pName" name="name" placeholder="My Server" required>
+                        </div>
+                        <div class="form-group">
+                            <label for="pUserId">Server Owner</label>
+                            <select id="pUserId" name="owner_id" class="form-control">
+                                <% for (const u of users) { %>
+                                <option value="<%= u.id %>"><%= u.username %> (<%= u.email %>)</option>
+                                <% } %>
+                            </select>
+                        </div>
+                    </div>
+                    <div class="col-md-6">
+                        <div class="form-group">
+                            <label for="pDescription">Server Description</label>
+                            <textarea id="pDescription" name="description" rows="3" class="form-control"></textarea>
+                        </div>
+                        <div class="form-group">
+                            <div class="checkbox checkbox-primary no-margin-bottom">
+                                <input id="pStartOnCreation" name="start_on_completion" type="checkbox" value="1" />
+                                <label for="pStartOnCreation" class="strong">Start Server when Installed</label>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="row">
+        <div class="col-xs-12">
+            <div class="box">
+                <div class="box-header with-border"><h3 class="box-title">Allocation Management (Single-Node Local Engine)</h3></div>
+                <div class="box-body row">
+                    <div class="form-group col-sm-6">
+                        <label>Node</label>
+                        <input type="text" class="form-control" value="<%= node.name %> (<%= node.fqdn %>)" readonly>
+                        <input type="hidden" name="node_id" value="<%= node.id %>">
+                    </div>
+                    <div class="form-group col-sm-6">
+                        <label for="pAllocation">Default Allocation</label>
+                        <select id="pAllocation" name="allocation_id" class="form-control" required>
+                            <% for (const a of freeAllocations) { %>
+                            <option value="<%= a.id %>"><%= a.ip %>:<%= a.port %></option>
+                            <% } %>
+                        </select>
+                        <% if (freeAllocations.length === 0) { %>
+                        <p class="text-danger small">No unassigned allocations available. <a href="/admin/allocations">Add new port allocations</a>.</p>
+                        <% } %>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="row">
+        <div class="col-xs-12">
+            <div class="box">
+                <div class="box-header with-border"><h3 class="box-title">Resource Management</h3></div>
+                <div class="box-body row">
+                    <div class="form-group col-xs-4">
+                        <label>Memory (MiB)</label>
+                        <input type="number" name="memory" class="form-control" value="2048" min="0" required>
+                    </div>
+                    <div class="form-group col-xs-4">
+                        <label>Disk Space (MiB)</label>
+                        <input type="number" name="disk" class="form-control" value="10240" min="0" required>
+                    </div>
+                    <div class="form-group col-xs-4">
+                        <label>CPU Limit (%)</label>
+                        <input type="number" name="cpu" class="form-control" value="0" min="0">
+                    </div>
+                    <div class="form-group col-xs-4">
+                        <label>Database Limit</label>
+                        <input type="number" name="database_limit" class="form-control" value="0" min="0">
+                    </div>
+                    <div class="form-group col-xs-4">
+                        <label>Allocation Limit</label>
+                        <input type="number" name="allocation_limit" class="form-control" value="1" min="0">
+                    </div>
+                    <div class="form-group col-xs-4">
+                        <label>Backup Limit</label>
+                        <input type="number" name="backup_limit" class="form-control" value="5" min="0">
+                    </div>
+                    <p class="text-muted small col-xs-12 no-margin-bottom">Set any resource or feature limit to <code>0</code> for Unlimited (uses full system capacity without showing host limits).</p>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="row">
+        <div class="col-md-6">
+            <div class="box">
+                <div class="box-header with-border"><h3 class="box-title" id="softwareBoxTitle">Software Configuration</h3></div>
+                <div class="box-body">
+                    <div class="form-group">
+                        <label for="pNestId">Nest</label>
+                        <select id="pNestId" name="nest_id" class="form-control">
+                            <% for (const n of nests) { %>
+                            <option value="<%= n.id %>" data-name="<%= n.name %>"><%= n.name %></option>
+                            <% } %>
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label for="pEggId">Server Software (Egg)</label>
+                        <select id="pEggId" name="egg_id" class="form-control">
+                            <% for (const e of eggs) { %>
+                            <option
+                                value="<%= e.id %>"
+                                data-nest-id="<%= e.nest_id %>"
+                                data-startup="<%= e.startup %>"
+                                data-software-type="<%= e.software_type || '' %>"
+                                data-docker-images='<%= typeof e.docker_images === "string" ? e.docker_images : JSON.stringify(e.docker_images || {}) %>'
+                            ><%= e.name %></option>
+                            <% } %>
+                        </select>
+                    </div>
+
+                    <!-- Minecraft-only field -->
+                    <div class="form-group" id="minecraftVersionGroup">
+                        <label for="pMinecraftVersion">Minecraft Version</label>
+                        <input type="text" id="pMinecraftVersion" name="minecraft_version" class="form-control" value="latest" placeholder="e.g. 1.21.4 or latest">
+                    </div>
+
+                    <!-- Dynamic runtime selector (Java / Node / Python) -->
+                    <div class="form-group">
+                        <label for="pRuntimeImage" id="runtimeLabel">Runtime Version</label>
+                        <select id="pRuntimeImage" name="image" class="form-control">
+                            <!-- Options filled by JavaScript -->
+                        </select>
+                    </div>
+                </div>
+            </div>
+        </div>
+        <div class="col-md-6">
+            <div class="box">
+                <div class="box-header with-border"><h3 class="box-title">Startup Configuration</h3></div>
+                <div class="box-body">
+                    <div class="form-group">
+                        <label for="pStartup">Startup Command</label>
+                        <input type="text" id="pStartup" name="startup" class="form-control" value="" required>
+                    </div>
+                    <div class="form-group">
+                        <div class="checkbox checkbox-primary">
+                            <input id="pSkipScripts" name="skip_scripts" type="checkbox" value="1" />
+                            <label for="pSkipScripts">Skip Software Auto-Download / Install Scripts</label>
+                        </div>
+                        <p class="text-muted small" id="skipScriptsHelp">
+                            If unchecked, the panel will try to automatically prepare the server (download JAR for Minecraft, install dependencies for Node/Python, etc.).
+                        </p>
+                    </div>
+                </div>
+                <div class="box-footer">
+                    <button type="submit" class="btn btn-success pull-right">Create Server</button>
+                </div>
+            </div>
+        </div>
+    </div>
+</form>
+
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+    var nestSelect   = document.getElementById('pNestId');
+    var eggSelect    = document.getElementById('pEggId');
+    var startupInput = document.getElementById('pStartup');
+    var mcVersionGrp = document.getElementById('minecraftVersionGroup');
+    var runtimeSelect= document.getElementById('pRuntimeImage');
+    var runtimeLabel = document.getElementById('runtimeLabel');
+    var boxTitle     = document.getElementById('softwareBoxTitle');
+    var skipHelp     = document.getElementById('skipScriptsHelp');
+
+    // Keep a copy of all egg <option>s so we can filter them
+    var allEggOptions = Array.from(eggSelect.options).map(function (opt) {
+        return {
+            value: opt.value,
+            text: opt.text,
+            nestId: opt.getAttribute('data-nest-id'),
+            startup: opt.getAttribute('data-startup') || '',
+            softwareType: (opt.getAttribute('data-software-type') || '').toLowerCase(),
+            dockerImages: opt.getAttribute('data-docker-images') || '{}'
+        };
+    });
+
+    function isMinecraft(softwareType) {
+        var mcTypes = ['paper', 'purpur', 'vanilla', 'fabric', 'forge', 'neoforge', 'spigot', 'folia', 'bungeecord', 'sponge'];
+        return mcTypes.indexOf(softwareType) !== -1;
+    }
+
+    function isNode(softwareType) {
+        return softwareType === 'nodejs' || softwareType === 'discord-bot' || softwareType.indexOf('node') !== -1;
+    }
+
+    function isPython(softwareType) {
+        return softwareType === 'python' || softwareType === 'discord-py' || softwareType.indexOf('python') !== -1;
+    }
+
+    function isPocketMine(softwareType) {
+        return softwareType === 'pocketmine' || softwareType.indexOf('pocket') !== -1;
+    }
+
+    function isLavalink(softwareType) {
+        return softwareType === 'lavalink';
+    }
+
+    function updateRuntimeOptions(dockerImagesJson, softwareType) {
+        var images = {};
+        try {
+            images = JSON.parse(dockerImagesJson || '{}');
+        } catch (e) {
+            images = {};
+        }
+
+        runtimeSelect.innerHTML = '';
+
+        // Fallback defaults if egg has no docker_images
+        if (Object.keys(images).length === 0) {
+            if (isNode(softwareType)) {
+                images = {
+                    'Node.js 22': 'node:22',
+                    'Node.js 20': 'node:20',
+                    'Node.js 18': 'node:18',
+                    'Auto Detect': 'node:auto'
+                };
+            } else if (isPython(softwareType)) {
+                images = {
+                    'Python 3.12': 'python:3.12',
+                    'Python 3.11': 'python:3.11',
+                    'Python 3.10': 'python:3.10',
+                    'Auto Detect': 'python:auto'
+                };
+            } else if (isPocketMine(softwareType)) {
+                images = {
+                    'PHP 8.2': 'php:8.2',
+                    'PHP 8.1': 'php:8.1',
+                    'Auto Detect': 'php:auto'
+                };
+            } else {
+                images = {
+                    'Java 21 (MC 1.20.5 - 1.21.x)': 'java:21',
+                    'Java 17 (MC 1.18 - 1.20.4)': 'java:17',
+                    'Java 8': 'java:8',
+                    'Auto-Detect': 'java:auto'
+                };
+            }
+        }
+
+        var preferred = null;
+        Object.keys(images).forEach(function (label) {
+            var opt = document.createElement('option');
+            opt.value = images[label];
+            opt.textContent = label;
+            runtimeSelect.appendChild(opt);
+
+            // Prefer "21" / "20" / "3.12" style defaults
+            if (!preferred) {
+                if (String(images[label]).indexOf('21') !== -1 ||
+                    String(images[label]).indexOf('node:20') !== -1 ||
+                    String(images[label]).indexOf('3.12') !== -1) {
+                    preferred = opt;
+                }
+            }
+        });
+
+        if (preferred) preferred.selected = true;
+        else if (runtimeSelect.options.length) runtimeSelect.options[0].selected = true;
+    }
+
+    function updateFormForCurrentEgg() {
+        var selectedEggOpt = eggSelect.options[eggSelect.selectedIndex];
+        if (!selectedEggOpt) return;
+
+        var softwareType = (selectedEggOpt.getAttribute('data-software-type') || '').toLowerCase();
+        var dockerImages = selectedEggOpt.getAttribute('data-docker-images') || '{}';
+        var startup      = selectedEggOpt.getAttribute('data-startup') || '';
+
+        // Startup command
+        startupInput.value = startup;
+
+        // Show / hide Minecraft Version
+        if (isMinecraft(softwareType)) {
+            mcVersionGrp.style.display = '';
+            boxTitle.textContent = 'Minecraft Software Configuration';
+            runtimeLabel.textContent = 'Java Runtime Version';
+            skipHelp.textContent = 'If unchecked, the panel automatically downloads the selected Minecraft server JAR and generates EULA + server.properties.';
+        } else if (isNode(softwareType)) {
+            mcVersionGrp.style.display = 'none';
+            boxTitle.textContent = 'Node.js Software Configuration';
+            runtimeLabel.textContent = 'Node.js Runtime Version';
+            skipHelp.textContent = 'If unchecked, the panel will prepare a basic Node.js environment (npm install if package.json exists).';
+        } else if (isPython(softwareType)) {
+            mcVersionGrp.style.display = 'none';
+            boxTitle.textContent = 'Python Software Configuration';
+            runtimeLabel.textContent = 'Python Runtime Version';
+            skipHelp.textContent = 'If unchecked, the panel will prepare a basic Python environment (pip install -r requirements.txt if present).';
+        } else if (isPocketMine(softwareType)) {
+            mcVersionGrp.style.display = 'none';
+            boxTitle.textContent = 'PocketMine-MP Configuration';
+            runtimeLabel.textContent = 'PHP Runtime Version';
+            skipHelp.textContent = 'If unchecked, the panel downloads the latest PocketMine-MP.phar automatically.';
+        } else if (isLavalink(softwareType)) {
+            mcVersionGrp.style.display = 'none';
+            boxTitle.textContent = 'Lavalink Configuration';
+            runtimeLabel.textContent = 'Java Runtime Version';
+            skipHelp.textContent = 'If unchecked, the panel downloads the latest Lavalink.jar and creates application.yml.';
+        } else {
+            mcVersionGrp.style.display = 'none';
+            boxTitle.textContent = 'Software Configuration';
+            runtimeLabel.textContent = 'Runtime Version';
+            skipHelp.textContent = 'If unchecked, the panel will try to run the installation scripts for this egg.';
+        }
+
+        updateRuntimeOptions(dockerImages, softwareType);
+    }
+
+    function filterEggsByNest() {
+        var nestId = nestSelect.value;
+        var currentEggValue = eggSelect.value;
+
+        // Clear and re-add matching eggs
+        eggSelect.innerHTML = '';
+        var firstMatch = null;
+
+        allEggOptions.forEach(function (egg) {
+            if (String(egg.nestId) === String(nestId)) {
+                var opt = document.createElement('option');
+                opt.value = egg.value;
+                opt.textContent = egg.text;
+                opt.setAttribute('data-nest-id', egg.nestId);
+                opt.setAttribute('data-startup', egg.startup);
+                opt.setAttribute('data-software-type', egg.softwareType);
+                opt.setAttribute('data-docker-images', egg.dockerImages);
+                eggSelect.appendChild(opt);
+
+                if (!firstMatch) firstMatch = opt;
+                if (egg.value === currentEggValue) {
+                    opt.selected = true;
+                    firstMatch = opt; // keep current if still valid
+                }
+            }
+        });
+
+        if (firstMatch && !eggSelect.value) {
+            firstMatch.selected = true;
+        }
+
+        updateFormForCurrentEgg();
+    }
+
+    // Event listeners
+    nestSelect.addEventListener('change', filterEggsByNest);
+    eggSelect.addEventListener('change', updateFormForCurrentEgg);
+
+    // Initial run
+    filterEggsByNest();
+});
+</script>
+
+<%- include('partials/footer') %>
